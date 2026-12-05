@@ -1,37 +1,25 @@
-ARG BASE
+ARG BASE=alpine:3
 
 FROM ${BASE}
 
-ARG AUTHOR
+ARG AUTHOR=mengkzhaoyun@gmail.com
 ARG VERSION
 ARG TARGETOS
 ARG TARGETARCH
 
 LABEL author=${AUTHOR} version=${VERSION}
 
-# Create user and directories
 RUN set -ex && \
-    apk add --no-cache ca-certificates && \
-    addgroup -g 1000 code && \
-    adduser -D -u 1000 -G code code && \
-    mkdir -p /home/code/logs /home/code/config /home/code/.config/awecloud-signaling && \
-    chown -R code:code /home/code
+    apk add --no-cache ca-certificates tzdata && \
+    mkdir -p /app/data/state /var/run/beagle-signal /etc/kubernetes/config /etc/kubernetes/data/signaling
 
-# Copy binary
-COPY --chown=code:code bin/signal_agent-${TARGETOS}-${TARGETARCH} /usr/local/bin/signal_agent
+COPY bin/signal_agent-${TARGETOS}-${TARGETARCH} /usr/local/bin/signal_agent
 
-# Copy example config as default config
-COPY --chown=code:code config/agent.toml.example /home/code/config/agent.toml
+WORKDIR /app/data
 
-# Switch to non-root user
-USER code
+ENV SIGNAL_STATE_DIR=/app/data/state
 
-WORKDIR /home/code
+VOLUME ["/app/data"]
 
-# Declare volume for logs
-VOLUME ["/home/code/logs"]
-
-# Declare volume for state (optional, for persistent state)
-VOLUME ["/home/code/.config/awecloud-signaling"]
-
-CMD ["/usr/local/bin/signal_agent", "-c", "/home/code/config/agent.toml"]
+ENTRYPOINT ["/usr/local/bin/signal_agent"]
+CMD ["-c", "/app/data/agent.toml"]
