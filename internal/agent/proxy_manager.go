@@ -22,6 +22,7 @@ type ProxyManager struct {
 	tsManager   *TailscaleManager
 	grpcClient  pb.AgentServiceClient
 	agentID     uint64
+	tlsProvider httpsGatewayTLSProvider
 	mutex       sync.RWMutex
 	ctx         context.Context
 }
@@ -168,7 +169,17 @@ func (m *ProxyManager) startService(config ServiceConfig) error {
 
 	m.proxies[config.ID] = proxy
 
-	// 启动代理协程
+	// 启动代理协程：若名称以 -https 结尾且已配置 TLS（certmagic 或本地证书），启用标准库 HTTPS Gateway
+	if isHTTPSProxyService(config.Name) {
+		if tlsCfg, mode := m.tlsProvider.getTLSConfig(m.ctx); tlsCfg != nil {
+			go m.runHTTPSProxy(proxy, tlsCfg)
+			logger.Infof("HTTPS Gateway 已启动（%s）: %s (port=%d -> %s)", mode, config.Name, listenPort, config.TargetAddr)
+			go m.reportStatus(config.ID, "running", "", "")
+			return nil
+		}
+		logger.Warnf("服务 %s 为 -https 类型但未配置 ACME/本地证书，回退为透传 TCP 代理", config.Name)
+	}
+
 	go m.runProxy(proxy)
 
 	logger.Infof("端口代理已启动（FallbackTCPHandler）: %s (port=%d -> %s)", config.Name, listenPort, config.TargetAddr)
