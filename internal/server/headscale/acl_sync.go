@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -468,16 +469,40 @@ func (s *ACLSyncService) generateACLPolicy(ctx context.Context) (*ACLPolicy, err
 			}
 		}
 
-		// 解析端口配置，检查是否启用了 K8s API
+		// 解析端口配置，检查是否启用了 K8s API 以及非 K8s ProxyService 绑定端口
 		k8sAPIEnabled := false
+		proxyPortSet := make(map[int]bool)
 		if token.PortsConfig != "" {
 			var cfg struct {
 				K8sAPIEnabled bool `json:"k8s_api_enabled"`
+				Ports         []struct {
+					ResourceID string `json:"resource_id"`
+					TargetPort int    `json:"target_port"`
+					PortNumber int    `json:"port_number"`
+					LocalPort  int    `json:"local_port"`
+				} `json:"ports"`
 			}
 			if err := json.Unmarshal([]byte(token.PortsConfig), &cfg); err == nil {
 				k8sAPIEnabled = cfg.K8sAPIEnabled
+				for _, p := range cfg.Ports {
+					if !strings.HasPrefix(strings.TrimSpace(p.ResourceID), "proxy:") || p.LocalPort <= 0 {
+						continue
+					}
+					port := p.TargetPort
+					if port <= 0 {
+						port = p.PortNumber
+					}
+					if port > 0 && port <= 65535 {
+						proxyPortSet[port] = true
+					}
+				}
 			}
 		}
+		proxyPorts := make([]int, 0, len(proxyPortSet))
+		for p := range proxyPortSet {
+			proxyPorts = append(proxyPorts, p)
+		}
+		sort.Ints(proxyPorts)
 
 		for _, aTag := range targetTags {
 			usedTags[aTag] = true
@@ -486,6 +511,11 @@ func (s *ACLSyncService) generateACLPolicy(ctx context.Context) (*ACLPolicy, err
 			dsts := []string{fmt.Sprintf("%s:50051", aTag)}
 			if k8sAPIEnabled {
 				dsts = append(dsts, fmt.Sprintf("%s:6443", aTag))
+			}
+			for _, pp := range proxyPorts {
+				if pp != 50051 && (!k8sAPIEnabled || pp != 6443) {
+					dsts = append(dsts, fmt.Sprintf("%s:%d", aTag, pp))
+				}
 			}
 
 			rule := ACLRule{

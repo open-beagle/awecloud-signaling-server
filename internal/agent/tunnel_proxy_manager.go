@@ -132,6 +132,8 @@ func (m *TunnelProxyManager) SyncTunnelProxies(resources []*pb.ContainerServiceR
 		path := "svcproxy"
 		if isHostDirectService(res) {
 			path = "host_direct"
+		} else if isProxyService(res) {
+			path = "proxy_direct"
 		}
 		if st, exists := m.statusMap[res.ResourceId]; !exists {
 			m.statusMap[res.ResourceId] = &TunnelResourceStatus{
@@ -241,7 +243,23 @@ func (m *TunnelProxyManager) dialTarget(ctx context.Context, network, addr strin
 		_, portStr, err := net.SplitHostPort(addr)
 		if err == nil {
 			portNum, _ := strconv.Atoi(portStr)
-			if !isHostDirectService(res) {
+			if isHostDirectService(res) {
+				// k8s-api 宿主机原生控制面服务：目标端口必须为 6443
+				if portNum != 6443 {
+					m.RecordDirectDialViolation(res.ResourceId)
+					logger.Errorf("[Tunnel] k8s-api 违规端口拨号被守卫拦截: 尝试拨号 %s (非 6443 端口)", addr)
+					return nil, fmt.Errorf("direct dial violation: k8s-api must dial port 6443, got %d", portNum)
+				}
+			} else if isProxyService(res) {
+				// 非 K8s Agent ProxyService：目标端口必须等于该代理服务的 VPN 监听端口 res.PortNumber
+				if int32(portNum) != res.PortNumber {
+					m.RecordDirectDialViolation(res.ResourceId)
+					logger.Errorf("[Tunnel] ProxyService 违规端口拨号被守卫拦截: %s (id=%s) 尝试拨号 %s (目标端口 %d != 允许端口 %d)",
+						res.ServiceName, res.ResourceId, addr, portNum, res.PortNumber)
+					return nil, fmt.Errorf("direct dial violation: proxy service %s must dial port %d, got %d",
+						res.ResourceId, res.PortNumber, portNum)
+				}
+			} else {
 				// 非 k8s-api 容器服务：拨号的目标端口必须等于 SvcProxyPort (如 50051)
 				// 若拨号端口 != SvcProxyPort，记录守卫计数并拒绝连接
 				if uint32(portNum) != res.SvcProxyPort {
@@ -250,13 +268,6 @@ func (m *TunnelProxyManager) dialTarget(ctx context.Context, network, addr strin
 						res.ServiceName, res.ResourceId, addr, portNum, res.SvcProxyPort)
 					return nil, fmt.Errorf("direct dial violation: container service %s forbidden to dial %s (only SvcProxyPort %d allowed)",
 						res.ResourceId, addr, res.SvcProxyPort)
-				}
-			} else {
-				// k8s-api 宿主机原生控制面服务：目标端口必须为 6443
-				if portNum != 6443 {
-					m.RecordDirectDialViolation(res.ResourceId)
-					logger.Errorf("[Tunnel] k8s-api 违规端口拨号被守卫拦截: 尝试拨号 %s (非 6443 端口)", addr)
-					return nil, fmt.Errorf("direct dial violation: k8s-api must dial port 6443, got %d", portNum)
 				}
 			}
 		}
@@ -285,6 +296,14 @@ func isHostDirectService(res *pb.ContainerServiceResource) bool {
 	return res.ResourceId == "k8s-api"
 }
 
+// isProxyService 判断是否为非 K8s Agent ProxyService（ResourceId 以 "proxy:" 为前缀）
+func isProxyService(res *pb.ContainerServiceResource) bool {
+	if res == nil {
+		return false
+	}
+	return strings.HasPrefix(strings.TrimSpace(res.ResourceId), "proxy:")
+}
+
 // handleConn 处理单个本地入站连接，路由转发至对端
 func (m *TunnelProxyManager) handleConn(clientConn net.Conn, res *pb.ContainerServiceResource) {
 	defer clientConn.Close()
@@ -298,6 +317,22 @@ func (m *TunnelProxyManager) handleConn(clientConn net.Conn, res *pb.ContainerSe
 		targetConn, err := m.dialTarget(ctx, "tcp", targetAddr, res)
 		if err != nil {
 			logger.Errorf("[Tunnel] 拨号边缘宿主机服务目标失败 (%s -> %s): %v", res.ServiceName, targetAddr, err)
+			m.recordStatusReject(res.ResourceId, err.Error())
+			return
+		}
+		defer targetConn.Close()
+
+		m.recordStatusSuccess(res.ResourceId)
+		m.bridgeConns(clientConn, targetConn)
+		return
+	}
+
+	// 路径 1.5: 非 K8s Agent ProxyService，采用直接 TCP 通道转发到边缘 Agent 的 ProxyManager VPN 监听端口
+	if isProxyService(res) {
+		targetAddr := fmt.Sprintf("%s:%d", res.AgentIp, res.PortNumber)
+		targetConn, err := m.dialTarget(ctx, "tcp", targetAddr, res)
+		if err != nil {
+			logger.Errorf("[Tunnel] 拨号边缘代理服务目标失败 (%s -> %s): %v", res.ServiceName, targetAddr, err)
 			m.recordStatusReject(res.ResourceId, err.Error())
 			return
 		}

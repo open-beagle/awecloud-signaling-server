@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,6 +14,36 @@ import (
 
 	"github.com/open-beagle/awecloud-signaling-server/internal/server/model"
 )
+
+const TunnelProxyResourcePrefix = "proxy:"
+
+// IsTunnelProxyResourceID 判断给定 ResourceID 是否为非 K8s Agent ProxyService 绑定
+func IsTunnelProxyResourceID(id string) bool {
+	return strings.HasPrefix(strings.TrimSpace(id), TunnelProxyResourcePrefix)
+}
+
+func parseProxySourcePort(sourceAddr string) int {
+	trimmed := strings.TrimSpace(sourceAddr)
+	if trimmed == "" {
+		return 0
+	}
+	if _, portStr, err := net.SplitHostPort(trimmed); err == nil {
+		if p, err := strconv.Atoi(portStr); err == nil && p > 0 && p <= 65535 {
+			return p
+		}
+		return 0
+	}
+	if idx := strings.LastIndex(trimmed, ":"); idx >= 0 {
+		if p, err := strconv.Atoi(strings.TrimSpace(trimmed[idx+1:])); err == nil && p > 0 && p <= 65535 {
+			return p
+		}
+		return 0
+	}
+	if p, err := strconv.Atoi(trimmed); err == nil && p > 0 && p <= 65535 {
+		return p
+	}
+	return 0
+}
 
 // TunnelServiceBinding 统一的出站隧道服务端口绑定模型
 type TunnelServiceBinding struct {
@@ -128,83 +160,114 @@ func QueryTunnelCandidateServices(ctx context.Context, gormDB *gorm.DB, targetAg
 		return []TunnelCandidateService{}, nil
 	}
 
+	candidates := make([]TunnelCandidateService, 0)
+	seen := make(map[string]bool)
+
 	var binding model.TechnicalResourceBinding
 	if err := gormDB.WithContext(ctx).
 		Where("source_type = ? AND source_id = ? AND enabled = ?", model.TechnicalResourceBindingLegacyNode, fmt.Sprint(agentNode.ID), true).
-		First(&binding).Error; err != nil {
-		return []TunnelCandidateService{}, nil
+		First(&binding).Error; err == nil {
+		var technical model.TechnicalResource
+		if err := gormDB.WithContext(ctx).
+			Where("id = ? AND lifecycle_state = ?", binding.TechnicalResourceID, model.TechnicalResourceRegistered).
+			First(&technical).Error; err == nil {
+			var sources []model.WorkloadObservationSource
+			if err := gormDB.WithContext(ctx).
+				Preload("WorkloadObservation").
+				// SQLite timestamps may contain different offsets; compare instants,
+				// not the lexical order of their UTC/local-time representations.
+				Where("source_technical_resource_id = ? AND state = ? AND julianday(lease_expires_at) > julianday(?)",
+					technical.ID, model.WorkloadObservationSourceObserved, now).
+				Find(&sources).Error; err != nil {
+				return nil, err
+			}
+
+			for _, src := range sources {
+				obs := src.WorkloadObservation
+				if obs == nil || obs.Kind != model.WorkloadObservationServicePort || obs.State == model.WorkloadObservationStale {
+					continue
+				}
+
+				var target struct {
+					ServiceUID  string `json:"service_uid"`
+					ServiceName string `json:"service_name"`
+					PortName    string `json:"port_name"`
+					Protocol    string `json:"protocol"`
+					PortNumber  int    `json:"port_number"`
+				}
+				if err := json.Unmarshal([]byte(src.TargetSnapshot), &target); err != nil {
+					continue
+				}
+
+				if strings.ToUpper(strings.TrimSpace(target.Protocol)) != "TCP" || target.PortNumber <= 0 {
+					continue
+				}
+
+				// 获取所属命名空间
+				var scope model.ResourceScope
+				if err := gormDB.WithContext(ctx).First(&scope, "id = ?", obs.NamespaceScopeID).Error; err != nil || scope.NamespaceObservationID == nil {
+					continue
+				}
+
+				var nsObs model.NamespaceObservation
+				if err := gormDB.WithContext(ctx).First(&nsObs, "id = ?", *scope.NamespaceObservationID).Error; err != nil {
+					continue
+				}
+
+				candidateKey := fmt.Sprintf("%s:%d", obs.ID, target.PortNumber)
+				if seen[candidateKey] {
+					continue
+				}
+				seen[candidateKey] = true
+
+				candidates = append(candidates, TunnelCandidateService{
+					ResourceID:   obs.ID,
+					Namespace:    nsObs.Name,
+					NamespaceUID: nsObs.NamespaceUID,
+					ServiceName:  target.ServiceName,
+					ServiceUID:   target.ServiceUID,
+					PortName:     target.PortName,
+					PortNumber:   target.PortNumber,
+					Protocol:     "TCP",
+					Ready:        src.Ready && obs.Ready,
+				})
+			}
+		}
 	}
 
-	var technical model.TechnicalResource
+	// 同时纳入该 Agent 上已启用的非 K8s ProxyService（内网 TCP/HTTP 端口代理）
+	var proxyServices []model.ProxyService
 	if err := gormDB.WithContext(ctx).
-		Where("id = ? AND lifecycle_state = ?", binding.TechnicalResourceID, model.TechnicalResourceRegistered).
-		First(&technical).Error; err != nil {
-		return []TunnelCandidateService{}, nil
-	}
+		Where("user_id = ? AND enabled = ?", agentNode.UserID, true).
+		Find(&proxyServices).Error; err == nil {
+		for _, ps := range proxyServices {
+			sourcePort := parseProxySourcePort(ps.SourceAddr)
+			if sourcePort <= 0 {
+				continue
+			}
+			resID := TunnelProxyResourcePrefix + ps.ID
+			candidateKey := fmt.Sprintf("%s:%d", resID, sourcePort)
+			if seen[candidateKey] {
+				continue
+			}
+			seen[candidateKey] = true
 
-	var sources []model.WorkloadObservationSource
-	if err := gormDB.WithContext(ctx).
-		Preload("WorkloadObservation").
-		// SQLite timestamps may contain different offsets; compare instants,
-		// not the lexical order of their UTC/local-time representations.
-		Where("source_technical_resource_id = ? AND state = ? AND julianday(lease_expires_at) > julianday(?)",
-			technical.ID, model.WorkloadObservationSourceObserved, now).
-		Find(&sources).Error; err != nil {
-		return nil, err
-	}
-
-	candidates := make([]TunnelCandidateService, 0, len(sources))
-	seen := make(map[string]bool)
-
-	for _, src := range sources {
-		obs := src.WorkloadObservation
-		if obs == nil || obs.Kind != model.WorkloadObservationServicePort || obs.State == model.WorkloadObservationStale {
-			continue
+			portName := strings.TrimSpace(ps.Alias)
+			if portName == "" {
+				portName = "tcp"
+			}
+			candidates = append(candidates, TunnelCandidateService{
+				ResourceID:   resID,
+				Namespace:    "proxy",
+				NamespaceUID: "proxy",
+				ServiceName:  ps.Name,
+				ServiceUID:   ps.ID,
+				PortName:     portName,
+				PortNumber:   sourcePort,
+				Protocol:     "TCP",
+				Ready:        true,
+			})
 		}
-
-		var target struct {
-			ServiceUID  string `json:"service_uid"`
-			ServiceName string `json:"service_name"`
-			PortName    string `json:"port_name"`
-			Protocol    string `json:"protocol"`
-			PortNumber  int    `json:"port_number"`
-		}
-		if err := json.Unmarshal([]byte(src.TargetSnapshot), &target); err != nil {
-			continue
-		}
-
-		if strings.ToUpper(strings.TrimSpace(target.Protocol)) != "TCP" || target.PortNumber <= 0 {
-			continue
-		}
-
-		// 获取所属命名空间
-		var scope model.ResourceScope
-		if err := gormDB.WithContext(ctx).First(&scope, "id = ?", obs.NamespaceScopeID).Error; err != nil || scope.NamespaceObservationID == nil {
-			continue
-		}
-
-		var nsObs model.NamespaceObservation
-		if err := gormDB.WithContext(ctx).First(&nsObs, "id = ?", *scope.NamespaceObservationID).Error; err != nil {
-			continue
-		}
-
-		candidateKey := fmt.Sprintf("%s:%d", obs.ID, target.PortNumber)
-		if seen[candidateKey] {
-			continue
-		}
-		seen[candidateKey] = true
-
-		candidates = append(candidates, TunnelCandidateService{
-			ResourceID:   obs.ID,
-			Namespace:    nsObs.Name,
-			NamespaceUID: nsObs.NamespaceUID,
-			ServiceName:  target.ServiceName,
-			ServiceUID:   target.ServiceUID,
-			PortName:     target.PortName,
-			PortNumber:   target.PortNumber,
-			Protocol:     "TCP",
-			Ready:        src.Ready && obs.Ready,
-		})
 	}
 
 	sort.Slice(candidates, func(i, j int) bool {
