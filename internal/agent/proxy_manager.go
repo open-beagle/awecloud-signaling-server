@@ -532,7 +532,15 @@ func (m *ProxyManager) handleConnection(proxy *TCPProxyService, clientConn net.C
 	}
 	defer targetConn.Close()
 
-	// 双向转发
+	// 双向转发：任一方向 EOF/错误时立即触发半关闭并关闭对端，避免 HTTP/1.1 Keep-Alive 半死连接卡死
+	closeWrite := func(c net.Conn) {
+		if cw, ok := c.(interface{ CloseWrite() error }); ok {
+			_ = cw.CloseWrite()
+		} else {
+			_ = c.Close()
+		}
+	}
+
 	var wg sync.WaitGroup
 	wg.Add(2)
 
@@ -541,6 +549,7 @@ func (m *ProxyManager) handleConnection(proxy *TCPProxyService, clientConn net.C
 		defer wg.Done()
 		n, _ := io.Copy(targetConn, clientConn)
 		atomic.AddInt64(&proxy.BytesIn, n)
+		closeWrite(targetConn)
 	}()
 
 	// 目标 -> 客户端
@@ -548,6 +557,9 @@ func (m *ProxyManager) handleConnection(proxy *TCPProxyService, clientConn net.C
 		defer wg.Done()
 		n, _ := io.Copy(clientConn, targetConn)
 		atomic.AddInt64(&proxy.BytesOut, n)
+		closeWrite(clientConn)
+		// 后端主动关闭后同时解除 clientConn 的阻塞读，防止 Keep-Alive 连接池复用已关闭后端
+		_ = clientConn.SetReadDeadline(time.Now())
 	}()
 
 	wg.Wait()

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"strconv"
 	"strings"
 	"sync"
@@ -1583,6 +1584,13 @@ func (s *DesktopServiceServer) ResolveDomain(ctx context.Context, req *pb.Resolv
 	if err := db.DB.WithContext(ctx).Preload("User").
 		Where("domain = ? AND status = ?", req.Domain, model.DomainStatusOnline).
 		First(&record).Error; err != nil {
+		// 兼容已授权的非 K8s ProxyService HTTPS 同域名加速（Alias 填完整公网 FQDN，如 qnap.sc.verdantflare.ai）
+		var groupIDs []int64
+		db.DB.WithContext(ctx).Model(&model.GroupMember{}).Where("user_id = ?", node.UserID).Pluck("group_id", &groupIDs)
+		if resp, ok := s.resolveAuthorizedProxyDomain(ctx, node.UserID, groupIDs, req.Domain); ok {
+			logger.Infof("Desktop %d 解析 HTTPS 加速域名: %s → %s:%d", req.DesktopId, resp.Domain, resp.AgentIp, resp.TargetPort)
+			return resp, nil
+		}
 		return &pb.ResolveDomainResponse{Success: false, Message: "域名未注册或已离线"}, nil
 	}
 	if record.Type != model.DomainTypeSSH && record.Type != model.DomainTypeK8SAPI {
@@ -2534,12 +2542,131 @@ func (s *DesktopServiceServer) GetDomainList(ctx context.Context, req *pb.GetDom
 	// 查询所有可访问的域名
 	domains := s.queryAccessibleDomains(ctx, clientID, groupIDs)
 	domains = appendUniqueDomainItems(domains, s.queryUnifiedHostSSHDomainItems(ctx, clientID, groupIDs))
+	domains = appendUniqueDomainItems(domains, s.queryAuthorizedProxyDomainItems(ctx, clientID, groupIDs))
 
 	logger.Infof("Desktop %d 域名列表查询: 共 %d 条域名", req.DesktopId, len(domains))
 
 	return &pb.GetDomainListResponse{
 		Domains: domains,
 	}, nil
+}
+
+func isProxyAccelerationFQDN(alias string) bool {
+	d := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(alias), "."))
+	if d == "" || !strings.Contains(d, ".") || strings.ContainsAny(d, " \t\r\n/:") {
+		return false
+	}
+	if strings.HasSuffix(d, ".beagle") || strings.HasSuffix(d, ".vf") {
+		return false
+	}
+	return true
+}
+
+func parseProxyListenPort(sourceAddr string) int32 {
+	trimmed := strings.TrimSpace(sourceAddr)
+	if trimmed == "" {
+		return 0
+	}
+	if _, portStr, err := net.SplitHostPort(trimmed); err == nil {
+		if p, err := strconv.Atoi(portStr); err == nil && p > 0 && p <= 65535 {
+			return int32(p)
+		}
+		return 0
+	}
+	if idx := strings.LastIndex(trimmed, ":"); idx >= 0 {
+		if p, err := strconv.Atoi(strings.TrimSpace(trimmed[idx+1:])); err == nil && p > 0 && p <= 65535 {
+			return int32(p)
+		}
+	}
+	return 0
+}
+
+func (s *DesktopServiceServer) queryAuthorizedProxyServices(ctx context.Context, clientID uint64, groupIDs []int64) []model.ProxyService {
+	var serviceIDs []string
+	var userPerms []model.AclServiceUserPermission
+	if err := db.DB.WithContext(ctx).Where("user_id = ?", clientID).Find(&userPerms).Error; err == nil {
+		for _, p := range userPerms {
+			serviceIDs = append(serviceIDs, p.ServiceID)
+		}
+	}
+	if len(groupIDs) > 0 {
+		var groupPerms []model.AclServiceGroupPermission
+		if err := db.DB.WithContext(ctx).Where("group_id IN ?", groupIDs).Find(&groupPerms).Error; err == nil {
+			for _, p := range groupPerms {
+				serviceIDs = append(serviceIDs, p.ServiceID)
+			}
+		}
+	}
+	if len(serviceIDs) == 0 {
+		return nil
+	}
+	var services []model.ProxyService
+	if err := db.DB.WithContext(ctx).Preload("User").Where("id IN ? AND enabled = ?", serviceIDs, true).Find(&services).Error; err != nil {
+		return nil
+	}
+	return services
+}
+
+func (s *DesktopServiceServer) queryAuthorizedProxyDomainItems(ctx context.Context, clientID uint64, groupIDs []int64) []*pb.DomainItem {
+	services := s.queryAuthorizedProxyServices(ctx, clientID, groupIDs)
+	var items []*pb.DomainItem
+	for _, svc := range services {
+		if !isProxyAccelerationFQDN(svc.Alias) || parseProxyListenPort(svc.SourceAddr) <= 0 {
+			continue
+		}
+		domain := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(svc.Alias), "."))
+		items = append(items, &pb.DomainItem{
+			Domain: domain,
+			Type:   "https",
+			Status: string(model.DomainStatusOnline),
+		})
+	}
+	return items
+}
+
+func (s *DesktopServiceServer) resolveAuthorizedProxyDomain(ctx context.Context, clientID uint64, groupIDs []int64, reqDomain string) (*pb.ResolveDomainResponse, bool) {
+	target := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(reqDomain), "."))
+	if !isProxyAccelerationFQDN(target) {
+		return nil, false
+	}
+	services := s.queryAuthorizedProxyServices(ctx, clientID, groupIDs)
+	for _, svc := range services {
+		alias := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(svc.Alias), "."))
+		if alias != target {
+			continue
+		}
+		port := parseProxyListenPort(svc.SourceAddr)
+		if port <= 0 {
+			continue
+		}
+		var agentNode model.Node
+		if err := db.DB.WithContext(ctx).Where("user_id = ? AND type = ?", svc.UserID, model.NodeTypeAgent).Order("id DESC").First(&agentNode).Error; err != nil {
+			continue
+		}
+		agentIP := ""
+		if st, online := cache.GetNodeStatus(agentNode.ID); online && st.TunnelIP != "" {
+			agentIP = st.TunnelIP
+		} else {
+			agentIP = agentNode.IP
+		}
+		if agentIP == "" {
+			continue
+		}
+		agentName := agentNode.Name
+		if svc.User != nil && svc.User.Name != "" {
+			agentName = svc.User.Name
+		}
+		return &pb.ResolveDomainResponse{
+			Success:    true,
+			Message:    "解析成功",
+			Domain:     target,
+			AgentIp:    agentIP,
+			TargetPort: port,
+			AgentName:  agentName,
+			DomainType: "https",
+		}, true
+	}
+	return nil, false
 }
 
 // queryAccessibleDomains 查询用户可访问的所有域名
