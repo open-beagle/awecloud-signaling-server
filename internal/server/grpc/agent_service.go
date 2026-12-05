@@ -1197,6 +1197,7 @@ func (s *AgentServiceServer) sendHeartbeatResponse(ctx context.Context, stream p
 				Name:       svc.Name,
 				SourceAddr: svc.SourceAddr,
 				TargetAddr: svc.TargetAddr,
+				Enabled:    svc.Enabled,
 			})
 		}
 	}
