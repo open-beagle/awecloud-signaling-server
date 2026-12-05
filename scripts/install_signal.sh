@@ -6,7 +6,7 @@ set -euo pipefail
 # signal_agent，让二进制先调用 /api/v1/register，再按 user_role=client
 # 切换到客户端模式。
 
-HTTP_SERVER="${SIGNAL_HTTP_SERVER:-https://cache.ali.wodcloud.com}"
+HTTP_SERVER="${SIGNAL_HTTP_SERVER:-https://cache.verdantflare.ai}"
 SIGNAL_SERVER="${SIGNAL_SERVER:-}"
 AGENT_VERSION="${SIGNAL_VERSION:-}"
 SIGNAL_TOKEN="${SIGNAL_TOKEN:-}"
