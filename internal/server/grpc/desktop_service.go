@@ -1639,13 +1639,21 @@ func (s *DesktopServiceServer) ResolveDomain(ctx context.Context, req *pb.Resolv
 // GetResources 资源发现 - Desktop 查询可访问的资源列表
 func (s *DesktopServiceServer) GetResources(ctx context.Context, req *pb.GetResourcesRequest) (*pb.GetResourcesResponse, error) {
 	startedAt := time.Now()
-	// 验证 Desktop 是否存在
+	// 验证 Desktop 是否存在；Tunnel 服务账号在 RunTunnel 中传入的是 user_id，优先按有效 Tunnel Token 解析其专属 Desktop Node，
+	// 避免 user_id 与 node.id 错位或撞到其他节点 ID 导致返回“设备不存在”或“设备类型错误”。
 	var node model.Node
-	if err := db.DB.WithContext(ctx).First(&node, req.DesktopId).Error; err != nil {
-		return nil, status.Errorf(codes.NotFound, "设备不存在")
-	}
-	if node.Type != model.NodeTypeDesktop {
-		return nil, status.Errorf(codes.InvalidArgument, "设备类型错误")
+	var tunnelTok model.DeployToken
+	if err := db.DB.WithContext(ctx).Scopes(model.ActiveTunnelTokenScope).Where("user_id = ?", req.DesktopId).First(&tunnelTok).Error; err == nil {
+		if err := db.DB.WithContext(ctx).Where("user_id = ? AND type = ?", tunnelTok.UserID, model.NodeTypeDesktop).Order("id DESC").First(&node).Error; err != nil {
+			return nil, status.Errorf(codes.NotFound, "设备不存在")
+		}
+	} else {
+		if err := db.DB.WithContext(ctx).First(&node, req.DesktopId).Error; err != nil {
+			return nil, status.Errorf(codes.NotFound, "设备不存在")
+		}
+		if node.Type != model.NodeTypeDesktop {
+			return nil, status.Errorf(codes.InvalidArgument, "设备类型错误")
+		}
 	}
 
 	clientID := node.UserID
