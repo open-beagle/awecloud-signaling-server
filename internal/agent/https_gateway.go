@@ -255,6 +255,17 @@ func buildHTTPSReverseProxy(targetAddr string) (*httputil.ReverseProxy, error) {
 	return rp, nil
 }
 
+func normalizeRequestHost(raw string) string {
+	h := strings.TrimSpace(raw)
+	if h == "" {
+		return ""
+	}
+	if host, _, err := net.SplitHostPort(h); err == nil {
+		h = host
+	}
+	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(h), "."))
+}
+
 // runHTTPSProxy 使用 Go 标准库 http.Server + httputil.ReverseProxy + crypto/tls 运行内置 HTTPS Gateway
 func (m *ProxyManager) runHTTPSProxy(proxy *TCPProxyService, tlsConfig *tls.Config) {
 	rp, err := buildHTTPSReverseProxy(proxy.TargetAddr)
@@ -263,8 +274,24 @@ func (m *ProxyManager) runHTTPSProxy(proxy *TCPProxyService, tlsConfig *tls.Conf
 		return
 	}
 
+	// RFC 9113 §9.1.2: 单入口 SNI 分流配合通配证书与 HTTP/2 时，浏览器可能触发 Connection Coalescing
+	// 把其他域名的请求复用到当前连接。若请求 Host 与握手 SNI 不一致，返回 421 Misdirected Request，
+	// 强制浏览器使用真实 SNI 建立独立 TLS 连接，彻底防止跨域名串台。
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS != nil && r.TLS.ServerName != "" {
+			sni := normalizeRequestHost(r.TLS.ServerName)
+			reqHost := normalizeRequestHost(r.Host)
+			if sni != "" && reqHost != "" && sni != reqHost {
+				logger.Infof("[HTTPS-Gateway] 拦截跨域名 HTTP/2 连接合并，返回 421: sni=%s host=%s service=%s", sni, reqHost, proxy.Name)
+				http.Error(w, "Misdirected Request", http.StatusMisdirectedRequest)
+				return
+			}
+		}
+		rp.ServeHTTP(w, r)
+	})
+
 	srv := &http.Server{
-		Handler:           rp,
+		Handler:           handler,
 		ReadHeaderTimeout: 30 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		TLSConfig:         tlsConfig,

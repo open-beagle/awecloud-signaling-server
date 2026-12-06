@@ -117,4 +117,16 @@ func TestHTTPSGatewayReverseProxyHTTP2AndHeaders(t *testing.T) {
 	if resp.Header.Get("X-Backend-Host") != "qnap.sc.verdantflare.ai" {
 		t.Fatalf("expected preserved Host qnap.sc.verdantflare.ai, got %q", resp.Header.Get("X-Backend-Host"))
 	}
+
+	// 模拟浏览器 HTTP/2 Connection Coalescing：复用 SNI=qnap.sc.verdantflare.ai 连接请求另一域名，必须返回 421
+	coalescedReq, _ := http.NewRequest("GET", "https://"+ln.Addr().String()+"/", nil)
+	coalescedReq.Host = "plex.sc.verdantflare.ai"
+	coalescedResp, err := client.Do(coalescedReq)
+	if err != nil {
+		t.Fatalf("coalesced GET via HTTPS gateway: %v", err)
+	}
+	defer coalescedResp.Body.Close()
+	if coalescedResp.StatusCode != http.StatusMisdirectedRequest {
+		t.Fatalf("expected 421 Misdirected Request for coalesced host, got %d", coalescedResp.StatusCode)
+	}
 }
