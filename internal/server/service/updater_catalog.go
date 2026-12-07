@@ -376,6 +376,9 @@ func (s *UpdaterCatalogService) syncManifest(ctx context.Context, manifest Updat
 			release.PublishedAt != nil && release.PublishedAt.Equal(manifest.PublishedAt) &&
 			catalogArtifactsMatch(artifacts, manifest.Artifacts)
 		if !matches {
+			if release.Component == model.ComponentDesktop && (release.Channel == "dev" || manifest.Release.Channel == "dev") && release.Status == model.ReleaseStatusPublished {
+				return errors.New("published Desktop dev build version is immutable; use a higher build number")
+			}
 			if err := replaceCatalogRelease(tx, &release, artifacts, manifest); err != nil {
 				return err
 			}

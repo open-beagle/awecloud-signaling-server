@@ -125,3 +125,26 @@ func TestGetPublicManifestRejectsInvalidComponentOrOS(t *testing.T) {
 	r.ServeHTTP(w2, req2)
 	require.Equal(t, http.StatusBadRequest, w2.Code)
 }
+
+func TestGetPublicManifestIncludesMacInstaller(t *testing.T) {
+	database := setupTestDB(t)
+	now := time.Now().UTC()
+	release := model.Release{ID: uuid.NewString(), Component: model.ComponentDesktop, Version: "1.2.3", Channel: "stable", Status: model.ReleaseStatusPublished, PublishedAt: &now}
+	require.NoError(t, database.Create(&release).Error)
+	for _, artifact := range []model.Artifact{
+		{ID: uuid.NewString(), ReleaseID: release.ID, OS: "darwin", Arch: "arm64", Role: "app", PackageType: "zip", Filename: "app.zip", DownloadURL: "https://signal.example.com/app.zip", Size: 10, SHA256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", Status: model.ArtifactStatusAvailable},
+		{ID: uuid.NewString(), ReleaseID: release.ID, OS: "darwin", Arch: "arm64", Role: "installer", PackageType: "installer", Filename: "app.pkg", DownloadURL: "https://signal.example.com/app.pkg", Size: 20, SHA256: "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789", Status: model.ArtifactStatusAvailable},
+	} {
+		require.NoError(t, database.Create(&artifact).Error)
+	}
+	r := gin.New()
+	r.GET("/manifest", NewUpdaterAPI().GetPublicManifest)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/manifest?component=desktop&os=darwin&arch=arm64", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	var payload ManifestPayload
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &payload))
+	require.NotNil(t, payload.Artifacts.Installer)
+	require.Equal(t, "installer", payload.Artifacts.Installer.Role)
+	require.Equal(t, "app.pkg", payload.Artifacts.Installer.Filename)
+}

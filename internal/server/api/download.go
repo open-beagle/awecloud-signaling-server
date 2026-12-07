@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -52,8 +53,10 @@ type DesktopLauncherDownloadsResponse struct {
 
 const versionCacheTTL = time.Minute
 
-// GetDesktopLaunchers returns only the published Launcher artifacts used for
-// the first Desktop installation. Desktop App artifacts are never exposed here.
+// GetDesktopLaunchers returns first-install artifacts. A complete macOS
+// installer supersedes the legacy macOS Launcher for the same architecture;
+// existing releases without an installer keep their previous downloads.
+// Desktop App update artifacts are never exposed here.
 func (a *DownloadAPI) GetDesktopLaunchers(c *gin.Context) {
 	ctx := c.Request.Context()
 	var release model.Release
@@ -76,19 +79,30 @@ func (a *DownloadAPI) GetDesktopLaunchers(c *gin.Context) {
 
 	var artifacts []model.Artifact
 	if err := db.DB.WithContext(ctx).
-		Where("release_id = ? AND role = ? AND status = ?", release.ID, "launcher", model.ArtifactStatusAvailable).
-		Order("os ASC, arch ASC").
+		Where("release_id = ? AND role IN ? AND status = ?", release.ID, []string{"launcher", "installer"}, model.ArtifactStatusAvailable).
+		Order("os ASC, arch ASC, role ASC").
 		Find(&artifacts).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, NewErrorResponse("读取 Desktop Launcher 制品失败"))
 		return
 	}
-	if len(artifacts) == 0 {
+	selected := make(map[string]model.Artifact, len(artifacts))
+	for _, artifact := range artifacts {
+		key := artifact.OS + "/" + artifact.Arch
+		if artifact.OS == "darwin" && artifact.Role == "installer" && artifact.PackageType == "installer" {
+			selected[key] = artifact
+		} else if artifact.Role == "launcher" {
+			if existing, exists := selected[key]; !exists || existing.Role != "installer" {
+				selected[key] = artifact
+			}
+		}
+	}
+	if len(selected) == 0 {
 		c.JSON(http.StatusNotFound, NewErrorResponse("当前 Desktop 版本尚未发布 Launcher"))
 		return
 	}
 
-	downloads := make([]DesktopLauncherDownload, 0, len(artifacts))
-	for _, artifact := range artifacts {
+	downloads := make([]DesktopLauncherDownload, 0, len(selected))
+	for _, artifact := range selected {
 		downloads = append(downloads, DesktopLauncherDownload{
 			OS:          artifact.OS,
 			Arch:        artifact.Arch,
@@ -98,6 +112,12 @@ func (a *DownloadAPI) GetDesktopLaunchers(c *gin.Context) {
 			Size:        artifact.Size,
 		})
 	}
+	sort.Slice(downloads, func(i, j int) bool {
+		if downloads[i].OS != downloads[j].OS {
+			return downloads[i].OS < downloads[j].OS
+		}
+		return downloads[i].Arch < downloads[j].Arch
+	})
 
 	c.JSON(http.StatusOK, DesktopLauncherDownloadsResponse{
 		Version:     release.Version,

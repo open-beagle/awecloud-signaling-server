@@ -34,8 +34,9 @@ type ManifestArtifactInfo struct {
 }
 
 type ManifestArtifactsMap struct {
-	App      *ManifestArtifactInfo `json:"app"`
-	Launcher *ManifestArtifactInfo `json:"launcher,omitempty"`
+	App       *ManifestArtifactInfo `json:"app"`
+	Launcher  *ManifestArtifactInfo `json:"launcher,omitempty"`
+	Installer *ManifestArtifactInfo `json:"installer,omitempty"`
 }
 
 type ManifestPayload struct {
@@ -92,6 +93,7 @@ func (a *UpdaterAPI) GetPublicManifest(c *gin.Context) {
 
 	var appArtifact *ManifestArtifactInfo
 	var launcherArtifact *ManifestArtifactInfo
+	var installerArtifact *ManifestArtifactInfo
 
 	for _, art := range artifacts {
 		info := &ManifestArtifactInfo{
@@ -109,6 +111,8 @@ func (a *UpdaterAPI) GetPublicManifest(c *gin.Context) {
 			appArtifact = info
 		} else if art.Role == "launcher" {
 			launcherArtifact = info
+		} else if osStr == "darwin" && art.Role == "installer" && art.PackageType == "installer" {
+			installerArtifact = info
 		}
 	}
 
@@ -138,8 +142,9 @@ func (a *UpdaterAPI) GetPublicManifest(c *gin.Context) {
 			PublishedAt:         publishedAt.Format(time.RFC3339),
 		},
 		Artifacts: ManifestArtifactsMap{
-			App:      appArtifact,
-			Launcher: launcherArtifact,
+			App:       appArtifact,
+			Launcher:  launcherArtifact,
+			Installer: installerArtifact,
 		},
 	}
 

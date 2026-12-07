@@ -15,14 +15,14 @@
           <el-icon><Monitor /></el-icon>
           <span>Beagle Signal Desktop</span>
         </div>
-        <h1>下载 Desktop Launcher</h1>
+        <h1>下载 Desktop</h1>
         <p>面向研发、测试和运维人员的零信任资源访问客户端，使用熟悉的原生工具访问明确授权的业务资源。</p>
       </section>
 
       <section class="download-tool" aria-live="polite">
         <div v-if="loading" class="state-panel">
           <el-icon class="is-loading state-icon"><Loading /></el-icon>
-          <h2>正在获取 Launcher</h2>
+          <h2>正在获取下载信息</h2>
           <p>正在读取当前发布版本和可用平台。</p>
         </div>
 
@@ -41,11 +41,11 @@
 
             <div class="primary-info">
               <div class="primary-title">
-                <strong>{{ platformName(selectedDownload.os) }} Desktop Launcher</strong>
-                <span class="recommended-tag">适合当前设备</span>
+                <strong>{{ downloadTitle(selectedDownload) }}</strong>
+                <span class="recommended-tag">{{ selectedDownload.os === 'darwin' && selectedDownload.package_type === 'installer' ? '请确认芯片架构' : '适合当前设备' }}</span>
               </div>
               <div class="version-line">
-                <b>Launcher {{ displayVersion }}</b>
+                <b>{{ downloadKind(selectedDownload) }} {{ displayVersion }}</b>
                 <span>· {{ archName(selectedDownload) }}</span>
               </div>
               <div class="filename">{{ selectedDownload.filename }}</div>
@@ -79,10 +79,15 @@
 
             <div class="primary-action">
               <el-button type="primary" :icon="Download" @click="download(selectedDownload)">
-                下载 Launcher
+                下载{{ downloadKind(selectedDownload) }}
               </el-button>
               <span>{{ formatSize(selectedDownload.size) }} · Stable</span>
             </div>
+          </div>
+
+          <div v-if="selectedDownload.os === 'darwin' && selectedDownload.package_type === 'installer'" class="resource-note">
+            <el-icon><Lock /></el-icon>
+            <span>完整安装包含本机 HTTPS 辅助服务。安装时由 macOS 请求管理员确认；启动后在“系统权限”逐项检测和授权。</span>
           </div>
 
           <div class="resource-note">
@@ -99,13 +104,22 @@
                 </span>
                 <div>
                   <div class="platform-name">{{ platformName(item.os) }}</div>
-                  <div class="platform-meta">{{ archName(item) }} · Launcher {{ displayVersion }}</div>
+                  <div class="platform-meta">{{ archName(item) }} · {{ downloadKind(item) }} {{ displayVersion }}</div>
                 </div>
                 <el-button :icon="Download" @click="download(item)">下载</el-button>
               </div>
             </div>
           </div>
         </template>
+      </section>
+
+      <section v-if="selectedDownload?.os === 'darwin' && selectedDownload.package_type === 'installer'" class="install-steps" aria-labelledby="install-steps-title">
+        <h2 id="install-steps-title">安装后如何使用</h2>
+        <ol>
+          <li>退出旧版 Desktop，打开与芯片架构匹配的完整安装包，并由设备所有者完成 macOS 系统授权。</li>
+          <li>启动 Desktop，完成浏览器登录，在“系统权限”检测本机 HTTPS 和精确域名解析。</li>
+          <li>进入 Web 打开原 HTTPS 域名，并核对页面证书和 P2P／中继状态。</li>
+        </ol>
       </section>
 
       <section class="features" aria-label="产品特性">
@@ -226,6 +240,15 @@ function platformName(os: string) {
   return ({ windows: 'Windows', darwin: 'macOS', linux: 'Linux' } as Record<string, string>)[os] || os
 }
 
+function downloadKind(item: DesktopLauncherDownload) {
+  return item.os === 'darwin' && item.package_type === 'installer' ? '完整安装包' : 'Launcher'
+}
+
+function downloadTitle(item: DesktopLauncherDownload) {
+  if (item.os === 'darwin' && item.package_type === 'installer') return 'macOS 完整安装包'
+  return `${platformName(item.os)} Desktop Launcher`
+}
+
 function archName(item: DesktopLauncherDownload) {
   if (item.os === 'darwin' && item.arch === 'arm64') return 'Apple Silicon'
   if (item.os === 'darwin') return '64 位 (Intel)'
@@ -253,15 +276,15 @@ async function loadDownloads() {
   error.value = ''
   try {
     const response = await getDesktopLaunchers()
-    const launchers = response.downloads.filter(item => item.filename && item.download_url)
-    if (!response.version || launchers.length === 0) {
-      throw new Error('当前版本尚未发布可用的 Desktop Launcher')
+    const available = response.downloads.filter(item => item.filename && item.download_url)
+    if (!response.version || available.length === 0) {
+      throw new Error('当前版本尚未发布可用的 Desktop 下载制品')
     }
     version.value = response.version
     commitId.value = response.commit_id
     publishedAt.value = response.published_at
-    downloads.value = launchers
-    selectedKey.value = chooseDownload(launchers)
+    downloads.value = available
+    selectedKey.value = chooseDownload(available)
   } catch (reason) {
     commitId.value = ''
     publishedAt.value = ''
@@ -282,9 +305,7 @@ onMounted(loadDownloads)
 
 <style scoped>
 .download-page {
-  min-width: 1600px;
-  min-height: 900px;
-  height: 100%;
+  min-height: 100vh;
   overflow: auto;
   color: var(--text-primary);
   background: var(--bg-page);
@@ -300,7 +321,7 @@ onMounted(loadDownloads)
 
 .header-inner,
 .page-main {
-  width: 1080px;
+  width: min(1080px, calc(100% - 32px));
   margin: 0 auto;
 }
 
@@ -555,6 +576,26 @@ onMounted(loadDownloads)
   font-size: 11px;
 }
 
+.install-steps {
+  margin-top: 28px;
+}
+
+.install-steps h2 {
+  margin: 0 0 9px;
+  font-size: 18px;
+}
+
+.install-steps ol {
+  margin: 0;
+  padding-left: 22px;
+  color: var(--text-regular);
+  font-size: 13px;
+}
+
+.install-steps li {
+  margin: 7px 0;
+}
+
 .features {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -624,5 +665,18 @@ onMounted(loadDownloads)
 
 .error-state .state-icon {
   color: var(--danger-color);
+}
+
+@media (max-width: 720px) {
+  .page-main { padding-top: 32px; }
+  .primary-download { grid-template-columns: 54px minmax(0, 1fr); gap: 14px; padding: 20px; }
+  .platform-mark { width: 52px; height: 52px; }
+  .primary-action { grid-column: 1 / -1; }
+  .resource-note { padding: 12px 20px; }
+  .platform-list { padding: 0 20px 16px; }
+  .other-platforms h2 { padding: 17px 20px 8px; }
+  .features { grid-template-columns: 1fr; }
+  .feature { border-right: 0; border-bottom: 1px solid var(--border-light); padding: 16px 0; }
+  .feature:last-child { border-bottom: 0; }
 }
 </style>

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/open-beagle/awecloud-signaling-server/internal/server/db"
 	"github.com/open-beagle/awecloud-signaling-server/internal/server/model"
 	"github.com/open-beagle/awecloud-signaling-server/internal/server/service"
 )
@@ -25,6 +27,65 @@ func TestBuildArtifactUsesSizeAndSHA256(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(128), artifact.Size)
 	require.Equal(t, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", artifact.SHA256)
+}
+
+func TestBuildArtifactAcceptsMacInstallerOnly(t *testing.T) {
+	input := ArtifactInput{
+		OS: "darwin", Arch: "arm64", Role: "installer", PackageType: "installer",
+		Filename: "signal_desktop-1.0.199-darwin-arm64.pkg", DownloadURL: "https://artifacts.example/signal_desktop-1.0.199-darwin-arm64.pkg", Size: 128,
+		SHA256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	}
+	artifact, err := buildArtifact(input)
+	require.NoError(t, err)
+	require.Equal(t, "installer", artifact.Role)
+
+	input.OS = "linux"
+	_, err = buildArtifact(input)
+	require.ErrorContains(t, err, "macOS 完整安装包")
+	input.OS = "darwin"
+	input.PackageType = "zip"
+	_, err = buildArtifact(input)
+	require.ErrorContains(t, err, "macOS 完整安装包")
+}
+
+func TestInternalMacReleaseCanBeCreatedPublishedAndFetched(t *testing.T) {
+	setupTestDB(t)
+	api := NewUpdaterAPI()
+	input := CreateReleaseRequest{
+		Component: "desktop", Version: "1.0.199", Channel: "dev", CommitID: "0123456789abcdef0123456789abcdef01234567",
+		Artifacts: []ArtifactInput{
+			{OS: "darwin", Arch: "arm64", Role: "app", PackageType: "zip", Filename: "app.zip", DownloadURL: "https://artifacts.example/app.zip", Size: 10, SHA256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
+			{OS: "darwin", Arch: "arm64", Role: "installer", PackageType: "installer", Filename: "app.pkg", DownloadURL: "https://artifacts.example/app.pkg", Size: 20, SHA256: "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"},
+		},
+	}
+	body, err := json.Marshal(input)
+	require.NoError(t, err)
+	created := httptest.NewRecorder()
+	createContext, _ := gin.CreateTestContext(created)
+	createContext.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/updater/releases", bytes.NewReader(body))
+	createContext.Request.Header.Set("Content-Type", "application/json")
+	api.CreateRelease(createContext)
+	require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
+
+	var release model.Release
+	require.NoError(t, db.DB.Where("component = ? AND version = ?", model.ComponentDesktop, "v1.0.199").First(&release).Error)
+	published := httptest.NewRecorder()
+	publishContext, _ := gin.CreateTestContext(published)
+	publishContext.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/updater/releases/"+release.ID+"/publish", nil)
+	publishContext.Params = gin.Params{{Key: "id", Value: release.ID}}
+	api.PublishRelease(publishContext)
+	require.Equal(t, http.StatusOK, published.Code, published.Body.String())
+
+	manifest := httptest.NewRecorder()
+	manifestContext, _ := gin.CreateTestContext(manifest)
+	manifestContext.Request = httptest.NewRequest(http.MethodGet, "/api/v1/public/updater/manifest?component=desktop&os=darwin&arch=arm64&channel=dev", nil)
+	api.GetPublicManifest(manifestContext)
+	require.Equal(t, http.StatusOK, manifest.Code, manifest.Body.String())
+	var payload ManifestPayload
+	require.NoError(t, json.Unmarshal(manifest.Body.Bytes(), &payload))
+	require.Equal(t, "dev", payload.Release.Channel)
+	require.Equal(t, "1.0.199", payload.Release.Version)
+	require.Equal(t, "app.pkg", payload.Artifacts.Installer.Filename)
 }
 
 func TestPublishReleaseDoesNotRequireSigningKey(t *testing.T) {

@@ -364,8 +364,11 @@ func buildArtifact(input ArtifactInput) (model.Artifact, error) {
 	if role == "" {
 		role = "app"
 	}
-	if role != "app" && role != "launcher" {
-		return model.Artifact{}, errors.New("制品 role 必须为 app 或 launcher")
+	if role != "app" && role != "launcher" && role != "installer" {
+		return model.Artifact{}, errors.New("制品 role 必须为 app、launcher 或 installer")
+	}
+	if role == "installer" && (osName != "darwin" || input.PackageType != "installer") {
+		return model.Artifact{}, errors.New("installer 制品必须是 macOS 完整安装包")
 	}
 	return model.Artifact{
 		ID:          uuid.NewString(),

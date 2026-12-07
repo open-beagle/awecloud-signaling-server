@@ -90,6 +90,41 @@ func TestUpdaterCatalogSyncOverwritesSameVersionWithDifferentCommit(t *testing.T
 	require.Equal(t, strings.Repeat("a", 64), artifact.SHA256)
 }
 
+func TestPublishedDesktopDevBuildCannotBeReplacedAtSameVersion(t *testing.T) {
+	database := updaterCatalogTestDB(t)
+	var manifest UpdaterCatalogManifest
+	require.NoError(t, json.Unmarshal(updaterCatalogTestManifest(t, updaterCatalogArtifactSHA), &manifest))
+	manifest.Release.Component = model.ComponentDesktop
+	manifest.Release.Channel = "dev"
+	manifest.Release.Version = "v1.0.199"
+	manifest.Artifacts[0].OS = "darwin"
+	manifest.Artifacts[0].Arch = "arm64"
+	manifest.Artifacts[0].Role = "installer"
+	manifest.Artifacts[0].PackageType = "installer"
+	manifest.Artifacts[0].Filename = "desktop.pkg"
+	manifest.Artifacts[0].DownloadURL = "https://minio.example/vscode/awecloud-signaling/desktop.pkg"
+	encode := func() []byte {
+		data, err := json.Marshal(manifest)
+		require.NoError(t, err)
+		return data
+	}
+	store := &updaterCatalogMemoryStore{objects: map[string][]byte{"updater/releases/desktop/dev.json": encode()}}
+	syncer, err := NewUpdaterCatalogServiceWithStore(database, store, "https://minio.example/vscode/awecloud-signaling")
+	require.NoError(t, err)
+	result, err := syncer.Sync(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, UpdaterCatalogSyncResult{Scanned: 1, Created: 1}, result)
+
+	manifest.Artifacts[0].SHA256 = strings.Repeat("b", 64)
+	store.objects["updater/releases/desktop/dev.json"] = encode()
+	result, err = syncer.Sync(context.Background())
+	require.ErrorContains(t, err, "immutable")
+	require.Equal(t, 1, result.Failed)
+	var artifact model.Artifact
+	require.NoError(t, database.First(&artifact).Error)
+	require.Equal(t, updaterCatalogArtifactSHA, artifact.SHA256)
+}
+
 func TestUpdaterCatalogSyncOverwritesArtifactMutation(t *testing.T) {
 	database := updaterCatalogTestDB(t)
 	store := &updaterCatalogMemoryStore{objects: map[string][]byte{
