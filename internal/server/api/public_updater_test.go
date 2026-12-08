@@ -39,6 +39,7 @@ func TestGetPublicManifestPayload(t *testing.T) {
 		ID:                  uuid.NewString(),
 		Component:           model.ComponentDesktop,
 		Version:             "1.1.1",
+		DisplayVersion:      "v1.1.0",
 		CommitID:            "1122334455667788990011223344556677889900",
 		Channel:             "stable",
 		Status:              model.ReleaseStatusPublished,
@@ -95,6 +96,7 @@ func TestGetPublicManifestPayload(t *testing.T) {
 
 	require.Equal(t, 1, payload.SchemaVersion)
 	require.Equal(t, "1.1.1", payload.Release.Version)
+	require.Equal(t, "1.1.0", payload.Release.DisplayVersion)
 	require.Equal(t, release.CommitID, payload.Release.CommitID)
 	require.NotEmpty(t, payload.Release.PublishedAt)
 	require.Equal(t, "1.0.0", payload.Release.MinSupportedVersion)

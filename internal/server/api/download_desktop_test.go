@@ -55,6 +55,7 @@ func TestGetDesktopLaunchersReturnsPublishedLauncherArtifacts(t *testing.T) {
 	require.Len(t, payload.Downloads, 1)
 	require.Equal(t, launcher.Filename, payload.Downloads[0].Filename)
 	require.Equal(t, "windows", payload.Downloads[0].OS)
+	require.Equal(t, launcher.SHA256, payload.Downloads[0].SHA256)
 }
 
 func TestGetDesktopLaunchersPrefersCompleteMacInstaller(t *testing.T) {
@@ -91,6 +92,7 @@ func TestGetDesktopLaunchersPrefersCompleteMacInstaller(t *testing.T) {
 	require.Len(t, payload.Downloads, 2)
 	require.Equal(t, "signal-mac-arm64.pkg", payload.Downloads[0].Filename)
 	require.Equal(t, "installer", payload.Downloads[0].PackageType)
+	require.Equal(t, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", payload.Downloads[0].SHA256)
 	require.Equal(t, "windows-launcher.exe", payload.Downloads[1].Filename)
 }
 

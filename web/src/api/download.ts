@@ -7,6 +7,7 @@ export interface DesktopLauncherDownload {
   filename: string
   download_url: string
   size: number
+  sha256: string
 }
 
 export interface DesktopLauncherDownloadsResponse {

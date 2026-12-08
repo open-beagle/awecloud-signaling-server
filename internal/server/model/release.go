@@ -28,6 +28,7 @@ type Release struct {
 	ID                  string        `gorm:"primaryKey;size:36" json:"id"`
 	Component           Component     `gorm:"size:20;not null;uniqueIndex:uk_release_component_version,priority:1;index" json:"component"`
 	Version             string        `gorm:"size:64;not null;uniqueIndex:uk_release_component_version,priority:2" json:"version"`
+	DisplayVersion      string        `gorm:"size:64;not null;default:''" json:"display_version"`
 	CommitID            string        `gorm:"size:40;not null;default:''" json:"commit_id"`
 	CommitDate          time.Time     `gorm:"not null" json:"commit_date"`
 	Channel             string        `gorm:"size:32;not null;default:'stable';index" json:"channel"`

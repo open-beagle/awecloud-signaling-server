@@ -42,6 +42,7 @@ type DesktopLauncherDownload struct {
 	Filename    string `json:"filename"`
 	DownloadURL string `json:"download_url"`
 	Size        int64  `json:"size"`
+	SHA256      string `json:"sha256"`
 }
 
 type DesktopLauncherDownloadsResponse struct {
@@ -110,6 +111,7 @@ func (a *DownloadAPI) GetDesktopLaunchers(c *gin.Context) {
 			Filename:    artifact.Filename,
 			DownloadURL: artifact.DownloadURL,
 			Size:        artifact.Size,
+			SHA256:      artifact.SHA256,
 		})
 	}
 	sort.Slice(downloads, func(i, j int) bool {

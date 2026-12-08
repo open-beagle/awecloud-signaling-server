@@ -66,6 +66,7 @@ type ArtifactInput struct {
 type CreateReleaseRequest struct {
 	Component           string          `json:"component" binding:"required"`
 	Version             string          `json:"version" binding:"required"`
+	DisplayVersion      string          `json:"display_version"`
 	CommitID            string          `json:"commit_id"`
 	Channel             string          `json:"channel"`
 	ReleaseNotes        string          `json:"release_notes"`
@@ -96,6 +97,15 @@ func (a *UpdaterAPI) CreateRelease(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, NewErrorResponse("版本号必须符合语义化版本规范"))
 		return
 	}
+	displayVersion := ""
+	if req.DisplayVersion != "" {
+		var valid bool
+		displayVersion, valid = normalizeVersion(req.DisplayVersion)
+		if !valid {
+			c.JSON(http.StatusBadRequest, NewErrorResponse("展示版本必须符合语义化版本规范"))
+			return
+		}
+	}
 	minVersion := ""
 	if req.MinSupportedVersion != "" {
 		var valid bool
@@ -124,6 +134,7 @@ func (a *UpdaterAPI) CreateRelease(c *gin.Context) {
 		ID:                  uuid.NewString(),
 		Component:           component,
 		Version:             version,
+		DisplayVersion:      displayVersion,
 		CommitID:            req.CommitID,
 		Channel:             req.Channel,
 		Status:              model.ReleaseStatusDraft,

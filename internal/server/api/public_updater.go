@@ -14,6 +14,7 @@ import (
 type ManifestReleaseInfo struct {
 	ID                  string `json:"id"`
 	Version             string `json:"version"`
+	DisplayVersion      string `json:"display_version,omitempty"`
 	CommitID            string `json:"commit_id"`
 	Channel             string `json:"channel"`
 	ReleaseNotes        string `json:"release_notes"`
@@ -135,6 +136,7 @@ func (a *UpdaterAPI) GetPublicManifest(c *gin.Context) {
 		Release: ManifestReleaseInfo{
 			ID:                  release.ID,
 			Version:             strings.TrimPrefix(release.Version, "v"),
+			DisplayVersion:      strings.TrimPrefix(release.DisplayVersion, "v"),
 			CommitID:            release.CommitID,
 			Channel:             release.Channel,
 			ReleaseNotes:        release.ReleaseNotes,

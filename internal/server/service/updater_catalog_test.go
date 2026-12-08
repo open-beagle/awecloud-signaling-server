@@ -97,6 +97,7 @@ func TestPublishedDesktopDevBuildCannotBeReplacedAtSameVersion(t *testing.T) {
 	manifest.Release.Component = model.ComponentDesktop
 	manifest.Release.Channel = "dev"
 	manifest.Release.Version = "v1.0.199"
+	manifest.Release.DisplayVersion = "v1.0.6"
 	manifest.Artifacts[0].OS = "darwin"
 	manifest.Artifacts[0].Arch = "arm64"
 	manifest.Artifacts[0].Role = "installer"
@@ -114,6 +115,9 @@ func TestPublishedDesktopDevBuildCannotBeReplacedAtSameVersion(t *testing.T) {
 	result, err := syncer.Sync(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, UpdaterCatalogSyncResult{Scanned: 1, Created: 1}, result)
+	var storedRelease model.Release
+	require.NoError(t, database.First(&storedRelease).Error)
+	require.Equal(t, "v1.0.6", storedRelease.DisplayVersion)
 
 	manifest.Artifacts[0].SHA256 = strings.Repeat("b", 64)
 	store.objects["updater/releases/desktop/dev.json"] = encode()

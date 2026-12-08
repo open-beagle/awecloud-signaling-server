@@ -49,6 +49,9 @@
                 <span>· {{ archName(selectedDownload) }}</span>
               </div>
               <div class="filename">{{ selectedDownload.filename }}</div>
+              <div v-if="selectedDownload.os === 'darwin' && selectedDownload.package_type === 'installer' && selectedDownload.sha256" class="digest">
+                SHA-256 <code>{{ selectedDownload.sha256 }}</code>
+              </div>
               <div class="build-meta" aria-label="构建信息">
                 <span
                   class="build-meta-item"
@@ -81,13 +84,13 @@
               <el-button type="primary" :icon="Download" @click="download(selectedDownload)">
                 下载{{ downloadKind(selectedDownload) }}
               </el-button>
-              <span>{{ formatSize(selectedDownload.size) }} · Stable</span>
+              <span>{{ formatSize(selectedDownload.size) }} · {{ selectedDownload.os === 'darwin' && selectedDownload.package_type === 'installer' ? '内部版' : 'Stable' }}</span>
             </div>
           </div>
 
           <div v-if="selectedDownload.os === 'darwin' && selectedDownload.package_type === 'installer'" class="resource-note">
             <el-icon><Lock /></el-icon>
-            <span>完整安装包含本机 HTTPS 辅助服务。安装时由 macOS 请求管理员确认；启动后在“系统权限”逐项检测和授权。</span>
+            <span>内部安装包未签名、未公证。请核对来源与 SHA-256；macOS 可能要求在安全设置中逐次确认，安装辅助服务时还需管理员授权。启动后在“系统权限”逐项检测。</span>
           </div>
 
           <div class="resource-note">
@@ -116,7 +119,7 @@
       <section v-if="selectedDownload?.os === 'darwin' && selectedDownload.package_type === 'installer'" class="install-steps" aria-labelledby="install-steps-title">
         <h2 id="install-steps-title">安装后如何使用</h2>
         <ol>
-          <li>退出旧版 Desktop，打开与芯片架构匹配的完整安装包，并由设备所有者完成 macOS 系统授权。</li>
+          <li>退出旧版 Desktop，核对架构、版本和 SHA-256 后打开完整安装包；未签名包可能需要在 macOS 安全设置中逐次确认，并由设备所有者完成安装授权。</li>
           <li>启动 Desktop，完成浏览器登录，在“系统权限”检测本机 HTTPS 和精确域名解析。</li>
           <li>进入 Web 打开原 HTTPS 域名，并核对页面证书和 P2P／中继状态。</li>
         </ol>
@@ -442,6 +445,15 @@ onMounted(loadDownloads)
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.digest {
+  margin-top: 7px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.digest code { font: inherit; }
 
 .build-meta {
   display: flex;
