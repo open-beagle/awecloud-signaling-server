@@ -4,7 +4,7 @@
       <div class="header-inner">
         <div class="brand">
           <img :src="logo" alt="" />
-          <span>Beagle Signal</span>
+          <span>VerdantFlare Signal</span>
         </div>
       </div>
     </header>
@@ -13,7 +13,7 @@
       <section class="intro">
         <div class="eyebrow">
           <el-icon><Monitor /></el-icon>
-          <span>Beagle Signal Desktop</span>
+          <span>VerdantFlare Signal Desktop</span>
         </div>
         <h1>下载 Desktop</h1>
         <p>面向研发、测试和运维人员的零信任资源访问客户端，使用熟悉的原生工具访问明确授权的业务资源。</p>

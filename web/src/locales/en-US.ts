@@ -74,7 +74,7 @@ export default {
     passwordRequired: 'Password is required'
   },
   app: {
-    title: 'Beagle Signal',
+    title: 'VerdantFlare Signal',
     shortTitle: 'Signaling'
   },
   menu: {

@@ -1,6 +1,6 @@
 <template>
   <div class="logo-container" :class="{ collapsed: collapsed }">
-    <img src="@/assets/logo.png" class="logo-icon" alt="Logo" />
+    <img src="@/assets/logo.png" class="logo-icon" :alt="t('app.title')" />
     
     <transition name="fade">
       <span v-if="!collapsed" class="logo-text">{{ t('app.title') }}</span>

@@ -2,8 +2,8 @@
   <div class="login-container">
     <main class="login-panel">
       <div class="brand-lockup">
-        <img src="@/assets/logo.png" alt="Beagle Signal" />
-        <div><strong>Beagle Signal</strong><span>管理控制台</span></div>
+        <img src="@/assets/logo.png" alt="VerdantFlare Signal" />
+        <div><strong>VerdantFlare Signal</strong><span>管理控制台</span></div>
       </div>
       <h1 class="login-title">{{ t('login.title') }}</h1>
       <el-form

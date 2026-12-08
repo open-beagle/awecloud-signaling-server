@@ -74,7 +74,7 @@ export default {
     passwordRequired: '请输入密码'
   },
   app: {
-    title: 'Beagle Signal',
+    title: 'VerdantFlare Signal',
     shortTitle: '信令'
   },
   menu: {
