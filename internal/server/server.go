@@ -488,6 +488,9 @@ func (s *Server) setupRouter() *gin.Engine {
 	webRoot := s.config.Web.WebRoot
 	router.Static("/assets", webRoot+"/assets")
 	router.StaticFile("/favicon.ico", webRoot+"/favicon.ico")
+	// Older Web bundles referenced /logo.png as the tab icon. Keep that path
+	// serving an image while cached HTML is replaced by the current favicon link.
+	router.StaticFile("/logo.png", webRoot+"/logo.png")
 	router.Static("/downloads", "./bin")
 
 	// API 路由组
